@@ -67,6 +67,11 @@ def evaluate_signal(result: LynchResult, tech: TechnicalData) -> LynchResult:
         rsi_str = f"RSI={rsi}" if rsi is not None else ""
         reason = f"No cumple criterios Lynch. {rsi_str}".strip()
 
+    if tech.illiquid:
+        reason = f"{reason} · Poca liquidez: técnico no confiable"
+    if result.is_financial and passes:
+        reason = f"{reason} · Financiera: D/E no aplica"
+
     macd_hist_str = (
         round(tech.macd_histogram, 4) if tech.macd_histogram is not None else None
     )

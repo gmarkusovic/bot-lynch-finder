@@ -12,24 +12,37 @@ class TechnicalData:
     macd_histogram: float | None
     price_vs_sma50: float | None
     price_vs_sma200: float | None
+    illiquid: bool = False
+
+
+# A stock whose close did not move on most of the last RSI window trades too
+# thinly for RSI/MACD to mean anything (it showed RSI=100 on flat prices).
+_ILLIQUID_FLAT_SHARE = 0.5
+
+
+def is_illiquid(closes: pd.Series, window: int = 14) -> bool:
+    recent = closes.diff().iloc[-window:]
+    if recent.empty:
+        return True
+    return (recent == 0).sum() / len(recent) > _ILLIQUID_FLAT_SHARE
 
 
 def compute_rsi(closes: pd.Series, period: int = 14) -> float | None:
+    """RSI with Wilder smoothing, the standard used by charting platforms."""
     if len(closes) < period + 1:
         return None
-    delta = closes.diff()
-    gain  = delta.clip(lower=0).rolling(period).mean()
-    loss  = (-delta.clip(upper=0)).rolling(period).mean()
+    delta = closes.diff().dropna()
+    gain  = delta.clip(lower=0).ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+    loss  = (-delta.clip(upper=0)).ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
 
-    last_loss = loss.iloc[-1]
-    if pd.isna(last_loss) or last_loss == 0:
-        # No down moves → RSI = 100 (fully overbought)
-        return 100.0
+    last_gain, last_loss = gain.iloc[-1], loss.iloc[-1]
+    if pd.isna(last_gain) or pd.isna(last_loss):
+        return None
+    if last_loss == 0:
+        return None if last_gain == 0 else 100.0
 
-    rs  = gain / loss
-    rsi = 100 - (100 / (1 + rs))
-    val = rsi.iloc[-1]
-    return round(float(val), 2) if pd.notna(val) else None
+    rsi = 100 - (100 / (1 + last_gain / last_loss))
+    return round(float(rsi), 2)
 
 
 def compute_macd(
@@ -64,12 +77,19 @@ def compute_sma_distance(closes: pd.Series, period: int) -> float | None:
 
 
 def compute_technical(closes: pd.Series) -> TechnicalData:
+    sma50  = compute_sma_distance(closes, 50)
+    sma200 = compute_sma_distance(closes, 200)
+    if is_illiquid(closes):
+        return TechnicalData(
+            rsi=None, macd=None, macd_signal=None, macd_histogram=None,
+            price_vs_sma50=sma50, price_vs_sma200=sma200, illiquid=True,
+        )
     macd, macd_sig, macd_hist = compute_macd(closes)
     return TechnicalData(
         rsi             = compute_rsi(closes),
         macd            = macd,
         macd_signal     = macd_sig,
         macd_histogram  = macd_hist,
-        price_vs_sma50  = compute_sma_distance(closes, 50),
-        price_vs_sma200 = compute_sma_distance(closes, 200),
+        price_vs_sma50  = sma50,
+        price_vs_sma200 = sma200,
     )

@@ -8,7 +8,7 @@ import os
 import sys
 import json
 import base64
-import time
+import re
 import requests
 
 # Add src/ to path so we can import project modules
@@ -50,13 +50,16 @@ def _gh_get(path: str) -> tuple[str | None, str | None]:
     return base64.b64decode(data["content"]).decode("utf-8"), data["sha"]
 
 
-def _gh_put(path: str, content: str, sha: str | None, message: str) -> None:
+def _gh_put(path: str, content: str, sha: str | None, message: str) -> bool:
     url     = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{path}"
     encoded = base64.b64encode(content.encode("utf-8")).decode("utf-8")
     body    = {"message": message, "content": encoded}
     if sha:
         body["sha"] = sha
-    requests.put(url, headers=_GH_HEADERS, json=body, timeout=10)
+    resp = requests.put(url, headers=_GH_HEADERS, json=body, timeout=10)
+    if not resp.ok:
+        print(f"[bot] Error guardando {path}: {resp.status_code} {resp.text[:200]}")
+    return resp.ok
 
 
 # ── Watchlist helpers ─────────────────────────────────────────────────────────
@@ -87,11 +90,20 @@ def _save_offset(offset: int, sha: str | None) -> None:
 # ── Telegram helpers ──────────────────────────────────────────────────────────
 
 def _send(text: str) -> None:
-    requests.post(
+    resp = requests.post(
         f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
         json={"chat_id": TELEGRAM_CHAT_ID, "text": text, "parse_mode": "HTML"},
         timeout=10,
     )
+    if not resp.ok:
+        print(f"[bot] Telegram error: {resp.status_code} {resp.text[:200]}")
+
+
+_TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-^=]{0,19}$")
+
+
+def _valid_ticker(ticker: str) -> bool:
+    return bool(_TICKER_RE.match(ticker))
 
 
 def _get_updates(offset: int) -> list[dict]:
@@ -127,7 +139,8 @@ def _cmd_check(ticker: str) -> None:
     peg_ok  = "✅" if result.peg and result.peg <= 1.0   else "❌"
     pe_ok   = "✅" if result.pe  and result.pe  > 0      else "❌"
     grw_ok  = "✅" if result.earnings_growth_pct > 0     else "❌"
-    de_ok   = ("✅" if result.debt_to_equity is not None and result.debt_to_equity < 0.5
+    de_ok   = ("➖" if result.is_financial
+               else "✅" if result.debt_to_equity is not None and result.debt_to_equity < 0.5
                else "⚠️" if result.debt_to_equity is None else "❌")
     fcf_ok  = ("✅" if result.free_cash_flow and result.free_cash_flow > 0
                else "❌" if result.free_cash_flow is not None else "⚠️")
@@ -169,12 +182,12 @@ def _cmd_check(ticker: str) -> None:
 
     msg = (
         f"<b>{_e(result.ticker)} — {_e(result.name)}</b>\n"
-        f"{signal_emoji} <b>{result.signal.replace('_', ' ')}</b> · {result.category}\n"
+        f"{signal_emoji} <b>{result.signal.replace('_', ' ')}</b> · {_e(result.category)}\n"
         f"{lynch_ok}\n"
         f"\n<b>📊 Criterios Peter Lynch</b>\n"
         f"{peg_ok} PEG:          {fmt(result.peg, 3)}  <i>(≤ 1.0)</i>\n"
         f"{pe_ok} P/E:           {fmt(result.pe, 1)}  <i>(> 0)</i>\n"
-        f"{grw_ok} Crec. EPS:    {fmt(result.earnings_growth_pct, 1, '%')}  <i>(> 0%)</i>\n"
+        f"{grw_ok} Crec. EPS:    {fmt(result.earnings_growth_pct, 1, '%')}  <i>(> 0%{', ' + _e(result.growth_source) if result.growth_source else ''})</i>\n"
         f"{de_ok} Deuda/Pat:     {fmt(result.debt_to_equity, 2)}  <i>(< 0.5)</i>\n"
         f"{fcf_ok} FCF:          {fcf_icon(result.free_cash_flow)}  <i>(> 0)</i>\n"
         f"{fvr_ok} FV ratio:     {fmt(result.fair_value_ratio, 2)}  <i>(≥ 1.5)</i>\n"
@@ -267,37 +280,51 @@ def process_commands() -> None:
         cmd   = parts[0].lower().split("@")[0] if parts else ""
         arg   = parts[1].upper() if len(parts) > 1 else ""
 
-        if cmd == "/check":
-            if not arg:
-                _send("Uso: /check TICKER\nEjemplo: /check AAPL")
-            else:
-                _cmd_check(arg)
+        if arg and not _valid_ticker(arg):
+            _send(f"⚠️ <b>{_e(arg[:20])}</b> no parece un ticker válido (ej. AAPL, SQM-B.SN, MC.PA).")
+            continue
 
-        elif cmd == "/add":
-            if not arg:
-                _send("Uso: /add TICKER\nEjemplo: /add AAPL")
-            else:
-                tickers = _cmd_add(arg, tickers, wl_data, wl_sha)
-                wl_data["tickers"] = tickers
-                _, wl_sha = _load_watchlist()
-
-        elif cmd in ("/remove", "/del"):
-            if not arg:
-                _send("Uso: /remove TICKER\nEjemplo: /remove AAPL")
-            else:
-                tickers = _cmd_remove(arg, tickers, wl_data, wl_sha)
-                wl_data["tickers"] = tickers
-                _, wl_sha = _load_watchlist()
-
-        elif cmd == "/list":
-            _cmd_list(tickers)
-
-        elif cmd in ("/help", "/start"):
-            _cmd_help()
+        try:
+            tickers, wl_sha = _handle(cmd, arg, tickers, wl_data, wl_sha)
+        except Exception as e:
+            print(f"[bot] Error procesando '{cmd} {arg}': {e}")
+            _send(f"❌ Ocurrió un error procesando {_e(cmd)} {_e(arg)}. Intenta de nuevo más tarde.")
 
     if new_offset > offset:
         _save_offset(new_offset, offset_sha)
         print(f"[bot] Offset actualizado: {offset} → {new_offset}")
+
+
+def _handle(cmd: str, arg: str, tickers: list[str], wl_data: dict, wl_sha: str | None) -> tuple[list[str], str | None]:
+    if cmd == "/check":
+        if not arg:
+            _send("Uso: /check TICKER\nEjemplo: /check AAPL")
+        else:
+            _cmd_check(arg)
+
+    elif cmd == "/add":
+        if not arg:
+            _send("Uso: /add TICKER\nEjemplo: /add AAPL")
+        else:
+            tickers = _cmd_add(arg, tickers, wl_data, wl_sha)
+            wl_data["tickers"] = tickers
+            _, wl_sha = _load_watchlist()
+
+    elif cmd in ("/remove", "/del"):
+        if not arg:
+            _send("Uso: /remove TICKER\nEjemplo: /remove AAPL")
+        else:
+            tickers = _cmd_remove(arg, tickers, wl_data, wl_sha)
+            wl_data["tickers"] = tickers
+            _, wl_sha = _load_watchlist()
+
+    elif cmd == "/list":
+        _cmd_list(tickers)
+
+    elif cmd in ("/help", "/start"):
+        _cmd_help()
+
+    return tickers, wl_sha
 
 
 if __name__ == "__main__":

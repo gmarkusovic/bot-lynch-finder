@@ -10,6 +10,10 @@ EARNINGS_GROWTH_MIN = 0.0
 DEBT_TO_EQUITY_MAX = 0.5
 FAIR_VALUE_RATIO_MIN = 1.5
 
+# Lynch skipped debt/equity for banks and insurers: their balance sheet is
+# leverage by design. Every other company must report D/E to pass.
+_FINANCIAL_INDUSTRY_KEYWORDS = ("bank", "insurance", "capital markets", "credit services", "asset management")
+
 
 @dataclass
 class LynchResult:
@@ -33,6 +37,8 @@ class LynchResult:
     fair_value_ratio: float | None
     category: str
     passes_all: bool
+    is_financial: bool = field(default=False)
+    growth_source: str = field(default="")
 
     # Technical (populated after fetch_history + compute_technical)
     rsi: float | None = field(default=None)
@@ -51,6 +57,13 @@ def _classify(growth_pct: float) -> str:
     if growth_pct >= 10:
         return "Stalwart"
     return "Slow Grower"
+
+
+def is_financial(sector: str | None, industry: str | None) -> bool:
+    industry_l = (industry or "").lower()
+    if any(k in industry_l for k in _FINANCIAL_INDUSTRY_KEYWORDS):
+        return True
+    return (sector or "").lower() in {"financial services", "financial"} and not industry_l
 
 
 def _fair_value_ratio(growth_pct: float, div_yield_pct: float, pe: float) -> float | None:
@@ -78,13 +91,16 @@ def apply_lynch_filters(data: dict) -> LynchResult | None:
     fvr = _fair_value_ratio(growth_pct, div_yield_pct, pe)
     d_e = data.get("debt_to_equity")
     fcf = data.get("free_cash_flow")
+    financial = is_financial(data.get("sector"), data.get("industry"))
+    debt_ok = financial or (d_e is not None and d_e < DEBT_TO_EQUITY_MAX)
+    fcf_ok = financial or fcf is None or fcf > 0
 
     passes = (
         peg <= PEG_MAX
         and pe > PE_MIN
         and growth > EARNINGS_GROWTH_MIN
-        and (d_e is None or d_e < DEBT_TO_EQUITY_MAX)
-        and (fcf is None or fcf > 0)
+        and debt_ok
+        and fcf_ok
         and (fvr is None or fvr >= FAIR_VALUE_RATIO_MIN)
     )
 
@@ -104,6 +120,8 @@ def apply_lynch_filters(data: dict) -> LynchResult | None:
         fair_value_ratio=round(fvr, 3) if fvr is not None else None,
         category=_classify(growth_pct),
         passes_all=passes,
+        is_financial=financial,
+        growth_source=data.get("growth_source", ""),
     )
 
 
@@ -138,4 +156,6 @@ def apply_lynch_filters_watchlist(data: dict) -> LynchResult:
         fair_value_ratio=None,
         category="Sin datos",
         passes_all=False,
+        is_financial=is_financial(data.get("sector"), data.get("industry")),
+        growth_source=data.get("growth_source", ""),
     )

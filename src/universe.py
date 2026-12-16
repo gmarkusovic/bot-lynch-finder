@@ -1,44 +1,44 @@
 """Stock universe definitions for each market."""
 
+from io import StringIO
+
 import requests
 import pandas as pd
 
-# All publicly traded companies on the Bolsa de Santiago available via Yahoo Finance.
+_SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+# Wikipedia answers 403 to requests without a descriptive User-Agent.
+_HEADERS = {"User-Agent": "LynchFinder/1.0 (stock screener; GitHub Actions)"}
+
+# Bolsa de Santiago tickers that Yahoo Finance still quotes (checked 2026-12-16:
+# 19 symbols that returned "Quote not found" were removed).
 # Tickers without sufficient yfinance data are silently skipped by the screener.
 CHILE_TICKERS: list[str] = [
-    # IPSA — large caps (30)
+    # IPSA — large caps
     "SQM-B.SN", "CMPC.SN", "FALABELLA.SN", "COPEC.SN", "BSANTANDER.SN",
     "BCI.SN", "ENELAM.SN", "CENCOSUD.SN", "CCU.SN", "ENELCHILE.SN",
     "CHILE.SN", "COLBUN.SN", "ITAUCL.SN", "RIPLEY.SN", "PARAUCO.SN",
-    "AGUAS-A.SN", "SECURITY.SN", "BICE.SN", "SONDA.SN", "LTM.SN",
-    "CONCHA.SN", "SALFACORP.SN", "CAP.SN", "FORUS.SN", "ECL.SN",
-    "VAPORES.SN", "ANTARCHILE.SN", "BESALCO.SN", "NUEVAPOLAR.SN", "SMU.SN",
-    # Banca y financiero
-    "BICECORP.SN",
+    "AGUAS-A.SN", "BICE.SN", "SONDA.SN", "LTM.SN", "SALFACORP.SN",
+    "CAP.SN", "FORUS.SN", "ECL.SN", "VAPORES.SN", "ANTARCHILE.SN",
+    "BESALCO.SN", "NUEVAPOLAR.SN", "SMU.SN",
     # Energía y utilities
-    "GENER.SN", "GASCO.SN", "METROGAS.SN", "ESVAL.SN", "SAESA.SN",
-    "EDELMAG.SN", "FRONTEL.SN",
+    "GASCO.SN", "EDELMAG.SN",
     # Minería y recursos naturales
-    "SQM-A.SN", "ENAEX.SN", "MOLYMET.SN", "PUCOBRE.SN", "MANTOS.SN",
+    "SQM-A.SN", "ENAEX.SN", "MOLYMET.SN", "PUCOBRE.SN",
     # Telecom y tecnología
     "ENTEL.SN",
     # Retail y consumo
-    "HITES.SN", "EMPRESAS-B.SN",
+    "HITES.SN",
     # Alimentos y bebidas
     "ANDINA-A.SN", "ANDINA-B.SN", "EMBONOR-A.SN", "EMBONOR-B.SN",
     "CAROZZI.SN", "WATTS.SN",
     # Forestal e industrial
-    "MASISA.SN", "CINTAC.SN", "SIGDO.SN", "CEMENTOS.SN",
+    "MASISA.SN", "CINTAC.SN",
     # Construcción e inmobiliario
-    "MELLAFE.SN", "INGEVEC.SN", "SOCOVESA.SN", "ALMAGRO.SN", "PILMAIQUEN.SN",
+    "INGEVEC.SN", "SOCOVESA.SN",
     # Conglomerados y holdings
     "QUINENCO.SN", "IAM.SN", "ILC.SN",
-    # Salud
-    "REDSALUD.SN", "BSMED.SN",
     # Acuicultura y pesca
-    "MULTIEXPORT.SN", "CAMANCHACA.SN", "AUSTRALIS.SN",
-    # Transporte y logística
-    "TRANS.SN",
+    "CAMANCHACA.SN", "AUSTRALIS.SN",
 ]
 
 # Representative European stocks from STOXX 600 — major caps across key countries
@@ -76,19 +76,21 @@ EUROPE_TICKERS: list[str] = [
 def get_sp500_tickers() -> list[str]:
     """Fetch current S&P 500 tickers from Wikipedia."""
     try:
-        url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
-        tables = pd.read_html(url)
-        df = tables[0]
+        resp = requests.get(_SP500_URL, headers=_HEADERS, timeout=20)
+        resp.raise_for_status()
+        df = pd.read_html(StringIO(resp.text))[0]
         tickers = df["Symbol"].str.replace(".", "-", regex=False).tolist()
+        if len(tickers) < 400:
+            raise ValueError(f"only {len(tickers)} symbols parsed")
         return tickers
     except Exception as e:
         print(f"[universe] Warning: could not fetch S&P 500 list ({e}). Using fallback.")
-        return _SP500_FALLBACK
+        return list(dict.fromkeys(_SP500_FALLBACK))
 
 
 # Fallback list with major S&P 500 components if Wikipedia is unavailable
 _SP500_FALLBACK: list[str] = [
-    "AAPL", "MSFT", "AMZN", "NVDA", "GOOGL", "META", "TSLA", "BERKB",
+    "AAPL", "MSFT", "AMZN", "NVDA", "GOOGL", "META", "TSLA", "BRK-B",
     "UNH", "XOM", "JNJ", "JPM", "V", "PG", "MA", "HD", "CVX", "MRK",
     "ABBV", "LLY", "AVGO", "PEP", "KO", "COST", "TMO", "MCD", "ACN",
     "WMT", "BAC", "CSCO", "CRM", "ABT", "DHR", "NEE", "ADBE", "TXN",
@@ -99,14 +101,14 @@ _SP500_FALLBACK: list[str] = [
     "CL", "BDX", "EW", "EQIX", "PNC", "TFC", "USB", "WFC", "C",
     "INTC", "AMD", "MU", "AMAT", "LRCX", "KLAC", "MRVL", "PANW",
     "SNOW", "NOW", "WDAY", "TEAM", "ZM", "OKTA", "DDOG", "CRWD",
-    "F", "GM", "TM", "HMC", "STLA", "CMG", "YUM", "DPZ", "QSR",
+    "F", "GM", "CMG", "YUM", "DPZ",
     "DIS", "NFLX", "T", "CHTR", "TMUS", "WBD", "FOX", "PARA",
     "CVS", "CI", "HUM", "ELV", "CNC", "MOH", "HCA", "UHS",
-    "PFE", "BMY", "AMGN", "BIIB", "MRNA", "BNTX", "REGN", "VRTX",
-    "XOM", "CVX", "COP", "SLB", "EOG", "PXD", "MPC", "VLO", "PSX",
+    "PFE", "BMY", "AMGN", "BIIB", "MRNA", "REGN", "VRTX",
+    "XOM", "CVX", "COP", "SLB", "EOG", "MPC", "VLO", "PSX",
     "APD", "LIN", "SHW", "ECL", "IFF", "EMN", "CE", "LYB", "DOW",
     "GE", "ETN", "EMR", "PH", "ROK", "AME", "FTV", "SWK", "IR",
-    "SPG", "O", "AVB", "EQR", "DRE", "VTR", "WELL", "ARE", "CBRE",
+    "SPG", "O", "AVB", "EQR", "VTR", "WELL", "ARE", "CBRE",
     "GPN", "FIS", "FISV", "MA", "V", "AXP", "COF", "DFS", "SYF",
     "AIG", "MET", "PRU", "ALL", "TRV", "PGR", "HIG", "AFL", "GL",
     "AMT", "CCI", "SBAC", "VICI", "WY", "PLD", "PSA", "EXR", "CUBE",

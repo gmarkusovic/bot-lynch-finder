@@ -11,6 +11,15 @@ on:
         default: 'chile'
         type: choice
         options: ['chile', 'usa', 'europe', 'usa,chile']
+      dry_run:
+        description: 'Prueba: imprime el mensaje en el log, no envía Telegram ni commitea'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: lynch-screener
+  cancel-in-progress: false
 
 jobs:
   screen:
@@ -26,7 +35,8 @@ jobs:
       CMF_API_KEY:                      ${{ secrets.CMF_API_KEY }}
       GROQ_API_KEY:                     ${{ secrets.GROQ_API_KEY }}
       OPENAI_BASE_URL:                  https://api.groq.com/openai/v1
-      LANGCHAIN_MODEL_NAME:             llama-3.3-70b-versatile
+      # Modelo de Groq configurable en Settings → Secrets and variables → Actions → Variables (GROQ_MODEL)
+      LANGCHAIN_MODEL_NAME:             ${{ vars.GROQ_MODEL || 'llama-3.3-70b-versatile' }}
       GITHUB_REPOSITORY:                ${{ github.repository }}
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -48,14 +58,20 @@ jobs:
           MARKET="${{ inputs.market }}"
           MARKET="${MARKET:-chile}"
           echo "Mercado: $MARKET"
-          python src/main.py --mode all --market "$MARKET"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python src/main.py --mode all --market "$MARKET" --dry-run
+          else
+            python src/main.py --mode all --market "$MARKET"
+          fi
 
-      - name: Commit HTML report to docs/
+      - name: Commit HTML report and signal state
+        if: ${{ inputs.dry_run != true }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/index.html
+          git add docs/index.html data/last_signals.json
           git diff --staged --quiet || git commit -m "results: update report $(date -u +%Y-%m-%d)"
+          git pull --rebase
           git push
 
       - name: Upload CSV results as artifact

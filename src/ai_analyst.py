@@ -62,8 +62,9 @@ def analyze(stocks: list[LynchResult]) -> dict[str, str]:
     current_lines: list[str] = []
 
     for line in raw.splitlines():
+        header = line.strip().lstrip("*#-•0123456789. ").strip()
         for r in candidates:
-            if line.startswith(r.ticker):
+            if header.startswith(r.ticker):
                 if current_ticker and current_lines:
                     results[current_ticker] = " ".join(current_lines).strip()
                 current_ticker = r.ticker

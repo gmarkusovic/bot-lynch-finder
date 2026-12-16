@@ -5,7 +5,14 @@
 
 ## 1. Contexto del Proyecto
 
-Screener de acciones basado en **Peter Lynch** (PEG ≤ 1, EPS growth, D/E < 0.5, FCF > 0) combinado con **análisis técnico** (RSI 14, MACD 12-26-9, SMA50/200). Cubre **USA** (S&P 500), **Europa** (STOXX 600) y **Chile** (Bolsa de Santiago completa, ~65 empresas). Usa `yfinance` + CMF API para fundamentales chilenos. Scheduling automático vía **GitHub Actions** (cron lunes–viernes 14:47 UTC → ~11:00 AM Santiago).
+Screener de acciones basado en **Peter Lynch** (PEG ≤ 1, EPS growth, D/E < 0.5, FCF > 0, FV ratio ≥ 1.5) combinado con **análisis técnico** (RSI 14, MACD 12-26-9, SMA50/200). Cubre **USA** (S&P 500), **Europa** (STOXX 600) y **Chile** (Bolsa de Santiago completa, ~65 empresas). Usa `yfinance` + CMF API para fundamentales chilenos. Scheduling automático vía **GitHub Actions** (cron lunes–viernes 14:47 UTC → ~11:00 AM Santiago).
+
+**Datos y criterios (desde 2026-12-16):**
+- Crecimiento = CAGR del EPS anual (`income_stmt`, ≥3 años) → si no hay, crecimiento anual CMF → si no, `earningsGrowth` trimestral. Siempre con tope 50% (`GROWTH_CAP`). La fuente queda en `growth_source`.
+- `debtToEquity` de yfinance viene en %: se divide por 100. Empresas no financieras sin D/E **no** pasan Lynch.
+- Bancos, aseguradoras y similares (`criteria.is_financial`): D/E y FCF no aplican; se marcan con 🏦.
+- Dividend yield = `dividendRate / precio` → `trailingAnnualDividendYield` → `dividendYield / 100`.
+- RSI con suavizado Wilder. Acciones ilíquidas (>50% de cierres sin cambio en 14 días) quedan sin RSI/MACD (`TechnicalData.illiquid`).
 
 **Señales posibles:** `COMPRA_FUERTE` · `COMPRA` · `SEGUIMIENTO` · `SOBRECOMPRADA` · `VENTA` · `NEUTRAL`
 
@@ -28,8 +35,9 @@ universe.py ──► fetcher.py ──► criteria.py ──► technical.py �
 
 Regla de responsabilidad única: `signals.py` = única fuente de verdad para señales. `reporter.py` = único lugar que imprime. `notifier.py` = único lugar que envía mensajes externos. `bot_commands.py` = único lugar que procesa comandos Telegram.
 
-**Notificaciones:** Telegram vía `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` (GitHub Secrets).
-**Bot de comandos:** `bot_listener.yml` corre cada 5 min y procesa `/add`, `/remove`, `/list`, `/help` actualizando `watchlist.json` vía GitHub API. Offset de mensajes procesados en `data/last_update_id.txt`.
+**Notificaciones:** Telegram vía `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` (GitHub Secrets). Un solo mensaje diario (HTML): conteos por mercado, cambios de señal vs el reporte anterior, compras vigentes (top 5, con comentario IA si hay) y watchlist. El estado de señales vive en `data/last_signals.json` (`signal_state.py`), commiteado por el workflow junto a `docs/index.html`.
+**IA:** Groq vía `GROQ_API_KEY`; modelo en la variable de repo `GROQ_MODEL`.
+**Bot de comandos:** `bot_listener.yml` (cron de GitHub como respaldo; para ~5 min real se dispara por `workflow_dispatch` desde cron-job.org) y procesa `/add`, `/remove`, `/list`, `/help` actualizando `watchlist.json` vía GitHub API. Offset de mensajes procesados en `data/last_update_id.txt`.
 
 ---
 
@@ -51,8 +59,14 @@ python src/main.py --mode screener --market all
 # Todo junto
 python src/main.py --mode all --market chile
 
+# Probar sin enviar Telegram ni guardar estado
+python src/main.py --mode all --market chile --dry-run
+
+# Tests
+pip install -r requirements-dev.txt && python -m pytest -q tests
+
 # GitHub Actions (sin computador encendido)
-# → Actions tab → "Lynch Screener" → "Run workflow"
+# → Actions tab → "Lynch Screener" → "Run workflow" (opción dry_run para probar)
 ```
 
 ---
@@ -74,7 +88,7 @@ python src/main.py --mode all --market chile
 
 1. **Leer antes de editar** — `Read` en cualquier archivo antes de modificarlo
 2. **No refactorizar sin permiso explícito** del usuario
-3. **Verificar con watchlist** tras cada cambio funcional: `python src/main.py --mode watchlist`
+3. **Verificar con tests + watchlist** tras cada cambio funcional: `python -m pytest -q tests` y `python src/main.py --mode watchlist --dry-run`
 4. **Nunca eliminar** los `time.sleep()` de `fetcher.py`
 5. **Actualizar este archivo** si cambian comandos, arquitectura o convenciones
 6. **Para tareas arquitectónicas** → activar `ultrathink` + leer `@docs/architecture.md`

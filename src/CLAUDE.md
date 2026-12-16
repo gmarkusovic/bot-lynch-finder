@@ -13,6 +13,8 @@
 | `technical.py` | Calcula RSI, MACD, SMA desde closes | Nunca conoce a Lynch ni señales |
 | `signals.py` | Combina Lynch + técnico en una señal | Nunca descarga datos, nunca imprime |
 | `reporter.py` | Formatea e imprime resultados | Nunca calcula nada |
+| `notifier.py` | Arma y envía el resumen diario a Telegram | Nunca descarga precios |
+| `signal_state.py` | Lee/guarda `data/last_signals.json` | Nunca envía ni imprime |
 | `main.py` | Orquesta el pipeline completo | Nunca contiene lógica de negocio |
 
 ---
@@ -24,14 +26,15 @@
 {
   "ticker": str, "name": str, "sector": str, "industry": str,
   "price": float|None, "market_cap": float|None,
-  "pe": float, "earnings_growth": float,       # ambos > 0 garantizados
-  "debt_to_equity": float|None, "free_cash_flow": float|None,
+  "pe": float, "earnings_growth": float,       # ambos > 0 garantizados; growth con tope 0.50
+  "growth_source": str,                        # "EPS anual (CAGR)" | "CMF anual" | "trimestral" (+ ", tope 50%")
+  "debt_to_equity": float|None,                # ratio (0.30), NO porcentaje "free_cash_flow": float|None,
   "dividend_yield": float, "total_cash": float|None,
   "total_debt": float|None, "trailing_eps": float|None,
 }
 
 # fetcher.fetch_history → pd.Series de closes diarios, len >= 35, o None
-# technical.compute_technical → TechnicalData dataclass (campos pueden ser None)
+# technical.compute_technical → TechnicalData dataclass (campos pueden ser None; illiquid=True deja RSI/MACD en None)
 # signals.evaluate_signal → LynchResult (mutado via dataclasses.replace)
 ```
 

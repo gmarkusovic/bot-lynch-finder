@@ -47,6 +47,9 @@
 │   ├─ print_summary()      → screener output                    │
 │   ├─ print_alerts()       → buy/sell alerts                    │
 │   └─ print_watchlist_summary() → watchlist output              │
+│       │                                                         │
+│       ▼                                                         │
+│   signal_state.py ─► notifier.py (resumen Telegram de cambios) │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -77,6 +80,8 @@ class LynchResult:
     fair_value_ratio: float | None   # (growth% + div%) / PE
     category: str                    # Fast Grower / Stalwart / Slow Grower
     passes_all: bool
+    is_financial: bool               # banco/aseguradora: D/E y FCF no aplican
+    growth_source: str               # de dónde salió el crecimiento
 
     # Técnico (populate post fetch_history)
     rsi: float | None = None

@@ -23,8 +23,8 @@ Screener automático de acciones basado en los criterios de **Peter Lynch** comb
 |---|---|---|
 | **PEG ratio** | ≤ 1.0 | P/E ÷ crecimiento EPS % |
 | **P/E** | > 0 | Empresa rentable |
-| **EPS growth** | > 0% | Crecimiento positivo |
-| **Debt/Equity** | < 0.5 | Bajo endeudamiento |
+| **EPS growth** | > 0% | CAGR del EPS de los últimos años (tope 50%) |
+| **Debt/Equity** | < 0.5 | Bajo endeudamiento (no aplica a bancos ni aseguradoras) |
 | **Free Cash Flow** | > 0 | Genera caja |
 | **Fair Value ratio** | ≥ 1.5 | (EPS growth % + div yield %) / P/E |
 

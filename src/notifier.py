@@ -1,147 +1,155 @@
-"""Send Telegram notifications with full Lynch + technical detail per stock."""
+"""Send the daily Telegram summary: one screen with signal changes, current buys and the watchlist."""
 
+import html
 import os
+
 import requests
 
 from criteria import LynchResult
-from utils import fmt, fcf_icon, pages_url, SIGNAL_EMOJI, SIGNAL_ORDER, SHOW_SIGNALS
+from signal_state import state_key
+from utils import fmt, pages_url, SIGNAL_EMOJI, SIGNAL_ORDER, SHOW_SIGNALS
 import ai_analyst
 
-
-def _rsi_label(rsi: float | None) -> str:
-    if rsi is None:
-        return "—"
-    if rsi < 30:
-        return f"{rsi:.1f} 🟢 Sobreventa fuerte"
-    if rsi < 45:
-        return f"{rsi:.1f} 🟡 Zona favorable"
-    if rsi < 65:
-        return f"{rsi:.1f} ⚪ Neutral"
-    if rsi < 70:
-        return f"{rsi:.1f} 🟠 Zona alta"
-    return f"{rsi:.1f} 🔴 Sobrecomprada"
+_BUY_SIGNALS = {"COMPRA_FUERTE", "COMPRA"}
+_MAX_CHANGES = 12
+_MAX_BUYS = 5
+_MAX_WATCHLIST = 15
+_MAX_NEWS = 3
+_MAX_AI_CHARS = 220
+_MAX_CHARS = 4096
 
 
-def _macd_label(mh: float | None) -> str:
-    if mh is None:
-        return "—"
-    return f"{mh:.4f} 📈 Alcista" if mh > 0 else f"{mh:.4f} 📉 Bajista"
+def _e(text) -> str:
+    return html.escape(str(text)) if text is not None else ""
 
 
-def _stock_block(r: LynchResult, research: str = "") -> str:
-    emoji  = SIGNAL_EMOJI.get(r.signal, "")
-    lynch  = "✅ Lynch OK" if r.passes_all else "❌ Lynch NO"
-    price  = f"${r.price:,.2f}" if r.price else "—"
-    peg_ok = "✅" if r.peg and r.peg <= 1.0 else "❌"
-    pe_ok  = "✅" if r.pe and r.pe > 0 else "❌"
-    grw_ok = "✅" if r.earnings_growth_pct > 0 else "❌"
-    de_ok  = ("✅" if r.debt_to_equity is not None and r.debt_to_equity < 0.5
-              else "⚠️" if r.debt_to_equity is None else "❌")
-    fcf_ok = ("✅" if r.free_cash_flow and r.free_cash_flow > 0
-              else "❌" if r.free_cash_flow is not None else "⚠️")
-    fvr_ok = ("✅" if r.fair_value_ratio and r.fair_value_ratio >= 1.5
-              else "❌" if r.fair_value_ratio is not None else "⚠️")
-    sma50  = f"{r.price_vs_sma50:+.1f}%"  if r.price_vs_sma50  is not None else "—"
-    sma200 = f"{r.price_vs_sma200:+.1f}%" if r.price_vs_sma200 is not None else "—"
-
-    block = (
-        f"\n{r.ticker} - {r.name}\n"
-        f"💲 Precio: {price}\n"
-        f"{emoji} {r.signal.replace('_', ' ')} · {r.category} · {lynch}\n"
-        f"— Criterios Lynch —\n"
-        f"{peg_ok} PEG:       {fmt(r.peg, 3)}  (<=1.0)\n"
-        f"{pe_ok} P/E:        {fmt(r.pe, 1)}  (>0)\n"
-        f"{grw_ok} Crec.EPS: {fmt(r.earnings_growth_pct, 1, '%')}  (>0%)\n"
-        f"{de_ok} Deuda/Pat: {fmt(r.debt_to_equity, 2)}  (<0.5)\n"
-        f"{fcf_ok} FCF:       {fcf_icon(r.free_cash_flow)}  (>0)\n"
-        f"{fvr_ok} FV ratio:  {fmt(r.fair_value_ratio, 2)}  (>=1.5)\n"
-        f"   Div. yield: {fmt(r.dividend_yield_pct, 2, '%')}\n"
-        f"— Tecnico —\n"
-        f"  RSI(14):   {_rsi_label(r.rsi)}\n"
-        f"  MACD hist: {_macd_label(r.macd_histogram)}\n"
-        f"  SMA50: {sma50}  SMA200: {sma200}\n"
-        f">> {r.signal_reason}"
-    )
-    if research:
-        block += f"\n\n🔍 Research web:\n{research}"
-    return block
+def _label(signal: str) -> str:
+    return signal.replace("_", " ")
 
 
-_RESEARCH_SIGNALS = {"COMPRA_FUERTE", "COMPRA"}
+def _metrics(r: LynchResult) -> str:
+    parts = []
+    if r.peg:
+        parts.append(f"PEG {fmt(r.peg, 2)}")
+    if r.rsi is not None:
+        parts.append(f"RSI {fmt(r.rsi, 0)}")
+    if r.is_financial:
+        parts.append("🏦")
+    return " · ".join(parts)
 
 
-def _collect_research_candidates(
-    all_results: dict[str, list[LynchResult]],
-) -> list[tuple[str, str]]:
-    """Return (ticker, name) pairs for COMPRA_FUERTE/COMPRA, sorted best-first."""
-    order = {"COMPRA_FUERTE": 0, "COMPRA": 1}
-    seen: set[str] = set()
-    candidates: list[tuple[str, str, int, float]] = []
-    for results in all_results.values():
+def _line(r: LynchResult, suffix: str = "") -> str:
+    emoji = SIGNAL_EMOJI.get(r.signal, "")
+    metrics = _metrics(r)
+    text = f"{emoji} <b>{_e(r.ticker)}</b> · {_label(r.signal)}"
+    if suffix:
+        text += f" {suffix}"
+    if metrics:
+        text += f" · {metrics}"
+    return text
+
+
+def find_changes(
+    all_results: dict[str, list[LynchResult]], previous: dict[str, str]
+) -> list[tuple[LynchResult, str | None]]:
+    """
+    Return (result, previous_signal) for tickers whose signal moved into or out of an
+    actionable state. previous_signal is None when the ticker is new to the screen.
+    """
+    changes: list[tuple[LynchResult, str | None]] = []
+    for market, results in all_results.items():
         for r in results:
-            if r.signal in _RESEARCH_SIGNALS and r.ticker not in seen:
+            before = previous.get(state_key(market, r.ticker))
+            if before == r.signal:
+                continue
+            if r.signal in SHOW_SIGNALS or before in SHOW_SIGNALS:
+                changes.append((r, before))
+    rank = {s: i for i, s in enumerate(SIGNAL_ORDER)}
+    changes.sort(key=lambda c: (rank.get(c[0].signal, 99), c[0].peg or 99))
+    return changes
+
+
+def _top_buys(all_results: dict[str, list[LynchResult]]) -> list[LynchResult]:
+    seen: set[str] = set()
+    buys: list[LynchResult] = []
+    for market, results in all_results.items():
+        if market == "watchlist":
+            continue
+        for r in results:
+            if r.signal in _BUY_SIGNALS and r.ticker not in seen:
                 seen.add(r.ticker)
-                candidates.append((r.ticker, r.name, order[r.signal], r.peg or 99.0))
-    candidates.sort(key=lambda x: (x[2], x[3]))
-    return [(t, n) for t, n, *_ in candidates]
+                buys.append(r)
+    buys.sort(key=lambda r: (0 if r.signal == "COMPRA_FUERTE" else 1, r.peg or 99))
+    return buys
 
 
-def _format_results(all_results: dict[str, list[LynchResult]], date_str: str) -> str:
+def _market_line(market: str, results: list[LynchResult]) -> str:
+    passed = sum(1 for r in results if r.passes_all)
+    buys = sum(1 for r in results if r.signal in _BUY_SIGNALS)
+    return f"{_e(market.upper())}: {len(results)} analizadas · {passed} pasan Lynch · {buys} en compra"
+
+
+def _headlines(tickers: list[tuple[str, str]]) -> dict[str, str]:
+    if not tickers:
+        return {}
     from research_enricher import enrich_signals
 
-    candidates = _collect_research_candidates(all_results)
-    research = enrich_signals(candidates)
+    news = enrich_signals(tickers)
+    return {t: text.split("\n", 1)[0].lstrip("• ").strip() for t, text in news.items() if text}
 
-    lines = [f"📊 LynchFinder — {date_str}"]
 
-    # Recopilar todos los COMPRA_FUERTE para análisis IA (una sola llamada)
-    all_top: list[LynchResult] = []
-    for results in all_results.values():
-        all_top += [r for r in results if r.signal in {"COMPRA_FUERTE", "COMPRA"}]
-    all_top = sorted(all_top, key=lambda r: r.peg if r.peg else 99)
-    ai_comments: dict[str, str] = ai_analyst.analyze(all_top)
+def format_summary(
+    all_results: dict[str, list[LynchResult]],
+    date_str: str,
+    previous: dict[str, str] | None,
+    ai_comments: dict[str, str] | None = None,
+    headlines: dict[str, str] | None = None,
+) -> str:
+    ai_comments = ai_comments or {}
+    headlines = headlines or {}
+    lines = [f"📊 <b>LynchFinder — {_e(date_str)}</b>"]
 
     for market, results in all_results.items():
-        if not results:
-            continue
+        if market != "watchlist":
+            lines.append(_market_line(market, results))
 
-        is_watchlist = market == "watchlist"
-        # Watchlist siempre muestra todos; screener solo muestra señales accionables
-        visible = results if is_watchlist else [r for r in results if r.signal in SHOW_SIGNALS]
+    lines.append("\n<b>Cambios desde el último reporte</b>")
+    if previous is None:
+        lines.append("Primer reporte con seguimiento: desde mañana verás solo lo que cambia.")
+    else:
+        changes = find_changes(all_results, previous)
+        if not changes:
+            lines.append("Sin cambios de señal.")
+        for r, before in changes[:_MAX_CHANGES]:
+            suffix = f"(antes {_label(before)})" if before else "(nueva)"
+            lines.append(_line(r, suffix))
+            if r.ticker in headlines:
+                lines.append(f"   📰 {_e(headlines[r.ticker])}")
+        if len(changes) > _MAX_CHANGES:
+            lines.append(f"… y {len(changes) - _MAX_CHANGES} más en el reporte web")
 
-        if not visible:
-            lines.append(f"\n── {market.upper()} ──")
-            lines.append("Sin alertas destacadas hoy.")
-            continue
+    buys = _top_buys(all_results)
+    if buys:
+        lines.append(f"\n<b>Compras vigentes</b> ({len(buys)})")
+        for r in buys[:_MAX_BUYS]:
+            lines.append(_line(r))
+            comment = ai_comments.get(r.ticker)
+            if comment:
+                lines.append(f"   🤖 {_e(comment[:_MAX_AI_CHARS])}")
 
-        # Watchlist incluye NEUTRAL y PENDIENTE en el orden de visualización
-        signal_order = (SIGNAL_ORDER + ["NEUTRAL", "PENDIENTE"]) if is_watchlist else SIGNAL_ORDER
-        by_signal: dict[str, list[LynchResult]] = {s: [] for s in signal_order}
-        for r in visible:
-            by_signal.setdefault(r.signal, []).append(r)
-
-        lines.append(f"\n{'='*22} {market.upper()} {'='*22}")
-
-        for signal in signal_order:
-            group = sorted(by_signal[signal], key=lambda r: r.peg if r.peg else 99)
-            if not group:
-                continue
-            emoji = SIGNAL_EMOJI.get(signal, "")
-            lines.append(f"\n{emoji} {signal.replace('_', ' ')} ({len(group)})")
-            for r in group:
-                lines.append(_stock_block(r, research.get(r.ticker, "")))
-                if r.ticker in ai_comments:
-                    lines.append(f"🤖 IA: {ai_comments[r.ticker]}")
-                lines.append("-" * 32)
+    watchlist = all_results.get("watchlist", [])
+    if watchlist:
+        lines.append("\n<b>Watchlist</b>")
+        for r in watchlist[:_MAX_WATCHLIST]:
+            lynch = "Lynch OK" if r.passes_all else "Lynch NO"
+            lines.append(f"{_line(r)} · {lynch}")
 
     url = pages_url()
+    footer = "\n/check TICKER para el detalle de una acción"
     if url:
-        lines.append(f"\n🔗 <a href=\"{url}\">Ver reporte visual completo</a>")
-
+        footer = f'\n🔗 <a href="{_e(url)}">Reporte completo</a> · /check TICKER para el detalle'
+    lines.append(footer)
     return "\n".join(lines)
-
-
-_MAX_CHARS = 4096
 
 
 def _split_message(text: str) -> list[str]:
@@ -167,7 +175,12 @@ def _post(token: str, chat_id: str, text: str) -> bool:
     try:
         resp = requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": text},
+            json={
+                "chat_id": chat_id,
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
             timeout=10,
         )
         if not resp.ok:
@@ -178,22 +191,42 @@ def _post(token: str, chat_id: str, text: str) -> bool:
         return False
 
 
-def send_telegram(all_results: dict[str, list[LynchResult]], date_str: str) -> None:
-    """
-    Send Telegram message(s) with full Lynch + technical detail per stock.
-    Splits automatically into multiple messages if content exceeds 4096 chars.
-    """
+def build_message(
+    all_results: dict[str, list[LynchResult]], date_str: str, previous: dict[str, str] | None
+) -> str:
+    buys = _top_buys(all_results)
+    ai_comments = ai_analyst.analyze(buys)
+
+    new_buys: list[tuple[str, str]] = []
+    if previous is not None:
+        for r, _ in find_changes(all_results, previous):
+            if r.signal in _BUY_SIGNALS and len(new_buys) < _MAX_NEWS:
+                new_buys.append((r.ticker, r.name))
+    return format_summary(all_results, date_str, previous, ai_comments, _headlines(new_buys))
+
+
+def send_telegram(
+    all_results: dict[str, list[LynchResult]],
+    date_str: str,
+    previous: dict[str, str] | None = None,
+    dry_run: bool = False,
+) -> None:
+    """Send one summary message (split only if it ever exceeds Telegram's 4096-char limit)."""
+    message = build_message(all_results, date_str, previous)
+    chunks = _split_message(message)
+
+    if dry_run:
+        print(f"[notifier] Dry run: {len(chunks)} mensaje(s), {len(message)} chars.\n")
+        print(message)
+        return
+
     token   = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-
     if not token or not chat_id:
         print("[notifier] TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID no configurados — omitiendo.")
         return
 
-    message = _format_results(all_results, date_str)
-    chunks  = _split_message(message)
     print(f"[notifier] Enviando {len(chunks)} mensaje(s), total {len(message)} chars.")
-
     for i, chunk in enumerate(chunks, 1):
         ok = _post(token, chat_id, chunk)
         print(f"[notifier] Mensaje {i}/{len(chunks)} {'enviado' if ok else 'ERROR'}.")

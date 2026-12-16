@@ -25,6 +25,7 @@ from signals import evaluate_signal
 from reporter import save_results, print_summary, print_watchlist_summary
 from notifier import send_telegram
 from html_reporter import save_html_report
+from signal_state import load_previous_signals, save_signals
 
 _MARKETS: dict[str, list[str]] = {
     "usa": [],
@@ -75,6 +76,7 @@ def _screen_market(tickers: list[str], market: str, lenient: bool = False) -> li
     with ThreadPoolExecutor(max_workers=5) as pool:
         futures = {pool.submit(_process_ticker, t, lenient): t for t in tickers}
         done = 0
+        no_data = 0
         for future in as_completed(futures):
             done += 1
             if done % 50 == 0 or done == total:
@@ -83,10 +85,13 @@ def _screen_market(tickers: list[str], market: str, lenient: bool = False) -> li
                 result = future.result()
                 if result is not None:
                     results.append(result)
+                else:
+                    no_data += 1
             except Exception as e:
                 ticker = futures[future]
                 print(f"[{market}] Error en {ticker}: {e}")
 
+    print(f"[{market}] {len(results)} con datos suficientes, {no_data} descartados (sin P/E o crecimiento positivo, o sin datos)")
     return results
 
 
@@ -146,6 +151,11 @@ def main() -> None:
         default="usa,chile",
         help="Mercado(s) a analizar: usa, chile, europe o combinados con coma (default: usa,chile)",
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Imprime el mensaje de Telegram en vez de enviarlo y no guarda el estado de señales",
+    )
     args = parser.parse_args()
 
     _valid = {"usa", "europe", "chile"}
@@ -162,11 +172,14 @@ def main() -> None:
     if args.mode in ("watchlist", "all"):
         all_results.update(run_watchlist())
 
-    # Generate HTML report and send Telegram notification
     if all_results:
+        today = date.today().isoformat()
         html_path = save_html_report(all_results)
         print(f"[html] Reporte guardado → {html_path}")
-        send_telegram(all_results, date.today().isoformat())
+        previous = load_previous_signals()
+        send_telegram(all_results, today, previous, dry_run=args.dry_run)
+        if not args.dry_run:
+            save_signals(all_results, today)
 
 
 if __name__ == "__main__":
