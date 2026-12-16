@@ -36,7 +36,7 @@ universe.py ──► fetcher.py ──► criteria.py ──► technical.py �
 Regla de responsabilidad única: `signals.py` = única fuente de verdad para señales. `reporter.py` = único lugar que imprime. `notifier.py` = único lugar que envía mensajes externos. `bot_commands.py` = único lugar que procesa comandos Telegram.
 
 **Notificaciones:** Telegram vía `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` (GitHub Secrets). Un solo mensaje diario (HTML): conteos por mercado, cambios de señal vs el reporte anterior, compras vigentes (top 5, con comentario IA si hay) y watchlist. El estado de señales vive en `data/last_signals.json` (`signal_state.py`), commiteado por el workflow junto a `docs/index.html`.
-**IA:** Groq vía `GROQ_API_KEY`; modelo en la variable de repo `GROQ_MODEL`.
+**IA:** Groq vía `GROQ_API_KEY`; modelo por defecto `openai/gpt-oss-120b` (razonamiento `low`), sobrescribible con la variable de repo `GROQ_MODEL`.
 **Bot de comandos:** `bot_listener.yml` (cron de GitHub como respaldo; para ~5 min real se dispara por `workflow_dispatch` desde cron-job.org) y procesa `/add`, `/remove`, `/list`, `/help` actualizando `watchlist.json` vía GitHub API. Offset de mensajes procesados en `data/last_update_id.txt`.
 
 ---

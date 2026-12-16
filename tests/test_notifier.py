@@ -50,3 +50,10 @@ def test_state_roundtrip_keeps_other_markets(tmp_path):
     save_signals({"usa": [_result("AAA", "COMPRA")], "chile": [_result("SQM", "NEUTRAL")]}, "d1", path)
     save_signals({"usa": [_result("BBB", "VENTA")]}, "d2", path)
     assert load_previous_signals(path) == {"usa:BBB": "VENTA", "chile:SQM": "NEUTRAL"}
+
+
+def test_gpt_oss_gets_light_reasoning_and_room():
+    from ai_analyst import _completion_kwargs
+    kw = _completion_kwargs("openai/gpt-oss-120b")
+    assert kw["extra_body"] == {"reasoning_effort": "low"} and kw["max_tokens"] >= 1500
+    assert _completion_kwargs("llama-3.1-8b-instant") == {"max_tokens": 600}
