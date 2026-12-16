@@ -15,7 +15,7 @@ _MAX_CHANGES = 12
 _MAX_BUYS = 5
 _MAX_WATCHLIST = 15
 _MAX_NEWS = 3
-_MAX_AI_CHARS = 220
+_MAX_AI_CHARS = 420
 _MAX_CHARS = 4096
 
 
@@ -47,6 +47,17 @@ def _line(r: LynchResult, suffix: str = "") -> str:
     if metrics:
         text += f" · {metrics}"
     return text
+
+
+def _clip(text: str, limit: int = _MAX_AI_CHARS) -> str:
+    """Shorten at a sentence end when possible, so the risk sentence isn't cut mid-word."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    end = head.rfind(". ")
+    if end > limit // 2:
+        return head[: end + 1]
+    return head[: head.rfind(" ")].rstrip(",;:") + "…"
 
 
 def find_changes(
@@ -135,7 +146,7 @@ def format_summary(
             lines.append(_line(r))
             comment = ai_comments.get(r.ticker)
             if comment:
-                lines.append(f"   🤖 {_e(comment[:_MAX_AI_CHARS])}")
+                lines.append(f"   🤖 {_e(_clip(comment))}")
 
     watchlist = all_results.get("watchlist", [])
     if watchlist:

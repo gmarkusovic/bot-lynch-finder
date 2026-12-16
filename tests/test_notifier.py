@@ -57,3 +57,12 @@ def test_gpt_oss_gets_light_reasoning_and_room():
     kw = _completion_kwargs("openai/gpt-oss-120b")
     assert kw["extra_body"] == {"reasoning_effort": "low"} and kw["max_tokens"] >= 1500
     assert _completion_kwargs("llama-3.1-8b-instant") == {"max_tokens": 600}
+
+
+def test_clip_keeps_whole_sentences():
+    from notifier import _clip
+    text = "Primera frase con algo de largo. " * 20
+    out = _clip(text, 100)
+    assert len(out) <= 100 and out.endswith(".")
+    assert _clip("corto", 100) == "corto"
+    assert _clip("palabra " * 50, 60).endswith("…")
