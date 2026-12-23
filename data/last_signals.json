@@ -1,5 +1,5 @@
 {
- "date": "2026-12-22",
+ "date": "2026-12-23",
  "signals": {
   "chile:AGUAS-A.SN": "NEUTRAL",
   "chile:ANDINA-A.SN": "NEUTRAL",
@@ -15,7 +15,7 @@
   "chile:ENELAM.SN": "NEUTRAL",
   "chile:FALABELLA.SN": "NEUTRAL",
   "chile:IAM.SN": "NEUTRAL",
-  "chile:ILC.SN": "COMPRA",
+  "chile:ILC.SN": "SEGUIMIENTO",
   "chile:INGEVEC.SN": "NEUTRAL",
   "chile:MOLYMET.SN": "SOBRECOMPRADA",
   "chile:PARAUCO.SN": "NEUTRAL",
@@ -197,6 +197,7 @@
   "usa:LII": "NEUTRAL",
   "usa:LIN": "NEUTRAL",
   "usa:LLY": "NEUTRAL",
+  "usa:LNG": "NEUTRAL",
   "usa:LNT": "NEUTRAL",
   "usa:LOW": "NEUTRAL",
   "usa:LRCX": "NEUTRAL",
