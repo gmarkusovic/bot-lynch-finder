@@ -1,5 +1,5 @@
 {
- "date": "2026-12-28",
+ "date": "2026-12-29",
  "signals": {
   "chile:AGUAS-A.SN": "NEUTRAL",
   "chile:ANDINA-A.SN": "NEUTRAL",
@@ -106,7 +106,7 @@
   "usa:DECK": "COMPRA",
   "usa:DELL": "NEUTRAL",
   "usa:DGX": "NEUTRAL",
-  "usa:DIS": "SOBRECOMPRADA",
+  "usa:DIS": "COMPRA",
   "usa:DLR": "NEUTRAL",
   "usa:DOV": "NEUTRAL",
   "usa:DPZ": "SOBRECOMPRADA",
@@ -117,7 +117,7 @@
   "usa:DXCM": "NEUTRAL",
   "usa:ECL": "NEUTRAL",
   "usa:ED": "NEUTRAL",
-  "usa:EG": "SEGUIMIENTO",
+  "usa:EG": "COMPRA",
   "usa:EIX": "NEUTRAL",
   "usa:ELV": "NEUTRAL",
   "usa:EME": "COMPRA",
