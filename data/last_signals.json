@@ -1,5 +1,5 @@
 {
- "date": "2026-12-30",
+ "date": "2026-12-31",
  "signals": {
   "chile:AGUAS-A.SN": "NEUTRAL",
   "chile:ANDINA-A.SN": "NEUTRAL",
@@ -34,7 +34,7 @@
   "usa:ADSK": "NEUTRAL",
   "usa:AEE": "NEUTRAL",
   "usa:AEP": "NEUTRAL",
-  "usa:AIZ": "SEGUIMIENTO",
+  "usa:AIZ": "COMPRA",
   "usa:AJG": "NEUTRAL",
   "usa:ALGN": "NEUTRAL",
   "usa:ALLE": "NEUTRAL",
@@ -109,7 +109,7 @@
   "usa:DIS": "COMPRA",
   "usa:DLR": "NEUTRAL",
   "usa:DOV": "NEUTRAL",
-  "usa:DPZ": "SOBRECOMPRADA",
+  "usa:DPZ": "NEUTRAL",
   "usa:DRI": "NEUTRAL",
   "usa:DTE": "NEUTRAL",
   "usa:DUK": "NEUTRAL",
@@ -251,7 +251,7 @@
   "usa:PGR": "COMPRA",
   "usa:PH": "NEUTRAL",
   "usa:PHM": "NEUTRAL",
-  "usa:PLTR": "NEUTRAL",
+  "usa:PLTR": "SOBRECOMPRADA",
   "usa:PM": "NEUTRAL",
   "usa:PNC": "NEUTRAL",
   "usa:PNR": "NEUTRAL",
